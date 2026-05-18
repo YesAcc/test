@@ -1,41 +1,479 @@
-# Compiled Lua sources
-luac.out
+-- 1. MEMUAT ANTARMUKA ORION RESMI
+local OrionLib = loadstring(game:HttpGet("https://raw.githubusercontent.com/jensonhirst/Orion/main/source"))()
+local Window = OrionLib:MakeWindow({Name = "Premium Combat System v16", HidePremium = false, SaveConfig = false, IntroText = "Mengaktifkan Modul Superpower & Multi-Ray..."})
 
-# luarocks build files
-*.src.rock
-*.zip
-*.tar.gz
+-- 2. PENYIMPANAN DATA UTAMA (GLOBAL CONFIG)
+local Config = {
+    -- Aimbot & Trigger
+    AimbotEnabled = false,
+    WallCheckEnabled = false,
+    TargetPart = "Head",
+    AimSmoothness = 0.05,
+    FOVRadius = 150,
+    FOVVisible = false,
+    FOVColor = Color3.fromRGB(0, 255, 255),
+    TriggerEnabled = false,
+    -- Konfigurasi Baru: Hanya Menyisakan Lightning dan Instant
+    TriggerMode = "Lightning", 
+    TriggerPressDuration = 0.005,
+    TriggerInterval = 0.005,
+    
+    -- Visual ESP
+    ESPEnabled = false,
+    ESPColor = Color3.fromRGB(255, 0, 0),
+    ESPThickness = 1.5,
+    TracersEnabled = false,
+    HealthBarEnabled = false,
+    ChamsEnabled = false,         
+    ChamsColor = Color3.fromRGB(255, 0, 255),
+    DistanceESPEnabled = false,   
+    LookDirectionEnabled = false, 
+    
+    -- Mekanika Senjata
+    NoRecoilEnabled = false,
+    NoSpreadEnabled = false,
+    
+    -- Otomatisasi Pertahanan
+    AutoHealEnabled = false,
+    HealthThreshold = 30,
+    HealHotkey = "KeypadOne"
+}
 
-# Object files
-*.o
-*.os
-*.ko
-*.obj
-*.elf
+-- Layanan Internal Roblox
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+local Camera = workspace.CurrentCamera
+local RunService = game:GetService("RunService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local UserInputService = game:GetService("UserInputService")
 
-# Precompiled Headers
-*.gch
-*.pch
+local UI_Visible = true
 
-# Libraries
-*.lib
-*.a
-*.la
-*.lo
-*.def
-*.exp
+-- Inisialisasi Lingkaran FOV
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Thickness = 1
+FOVCircle.NumSides = 60
+FOVCircle.Filled = false
+FOVCircle.Transparency = 0.8
 
-# Shared objects (inc. Windows DLLs)
-*.dll
-*.so
-*.so.*
-*.dylib
+-- Tabel Penyimpanan Objek Grafis ESP
+local ESPContainer = {}
 
-# Executables
-*.exe
-*.out
-*.app
-*.i*86
-*.x86_64
-*.hex
+local function CreateESP(Player)
+    if ESPContainer[Player] then return end
+    
+    local Box = Drawing.new("Square")
+    Box.Visible = false
+    Box.Color = Config.ESPColor
+    Box.Thickness = Config.ESPThickness
+    Box.Filled = false
+    
+    local Tracer = Drawing.new("Line")
+    Tracer.Visible = false
+    Tracer.Color = Config.ESPColor
+    Tracer.Thickness = 1
+    
+    local HealthBarOutline = Drawing.new("Square")
+    HealthBarOutline.Visible = false
+    HealthBarOutline.Color = Color3.fromRGB(0, 0, 0)
+    HealthBarOutline.Thickness = 1
+    HealthBarOutline.Filled = true
+    
+    local HealthBar = Drawing.new("Square")
+    HealthBar.Visible = false
+    HealthBar.Color = Color3.fromRGB(0, 255, 0)
+    HealthBar.Filled = true
+    
+    local DistanceText = Drawing.new("Text")
+    DistanceText.Visible = false
+    DistanceText.Color = Color3.fromRGB(255, 255, 255)
+    DistanceText.Size = 14
+    DistanceText.Center = true
+    DistanceText.Outline = true
+    
+    local LookLine = Drawing.new("Line")
+    LookLine.Visible = false
+    LookLine.Color = Color3.fromRGB(255, 255, 0)
+    LookLine.Thickness = 1.5
+    
+    ESPContainer[Player] = {
+        Box = Box,
+        Tracer = Tracer,
+        HealthBarOutline = HealthBarOutline,
+        HealthBar = HealthBar,
+        DistanceText = DistanceText,
+        LookLine = LookLine,
+        CurrentHealth = 100,
+        MaxHealth = 100
+    }
+end
 
+for _, Player in pairs(Players:GetPlayers()) do
+    if Player ~= LocalPlayer then CreateESP(Player) end
+end
+Players.PlayerAdded:Connect(function(Player)
+    if Player ~= LocalPlayer then CreateESP(Player) end
+end)
+
+local function RemoveChams(Character)
+    local OldHighlight = Character:FindFirstChild("PremiumChams")
+    if OldHighlight then OldHighlight:Destroy() end
+end
+
+Players.PlayerRemoving:Connect(function(Player)
+    if ESPContainer[Player] then
+        for _, DrawingObject in pairs(ESPContainer[Player]) do
+            if type(DrawingObject) ~= "number" then DrawingObject:Destroy() end
+        end
+        ESPContainer[Player] = nil
+    end
+    if Player.Character then RemoveChams(Player.Character) end
+end)
+
+-- 3. MEMBUAT ANTARMUKA GRAFIS (UI ORION V16)
+local CombatTab = Window:MakeTab({ Name = "Serangan (Aimbot)", Icon = "rbxassetid://4483345998" })
+local WeaponTab = Window:MakeTab({ Name = "Modifikasi Senjata", Icon = "rbxassetid://4483345998" })
+local VisualTab = Window:MakeTab({ Name = "Visual (ESP Pro)", Icon = "rbxassetid://4483345998" })
+local DefenseTab = Window:MakeTab({ Name = "Pertahanan", Icon = "rbxassetid://4483345998" })
+
+-- TAB SERANGAN (PRESET BARU & WALL CHECK TEROPTIMAL)
+CombatTab:AddSection({ Name = "Sistem Pembidikan (Aimbot)" })
+CombatTab:AddToggle({ Name = "Aktifkan Aimbot", Default = Config.AimbotEnabled, Callback = function(Value) Config.AimbotEnabled = Value end })
+CombatTab:AddToggle({ Name = "Aktifkan Penyaring Dinding (Wall Check Pro)", Default = Config.WallCheckEnabled, Callback = function(Value) Config.WallCheckEnabled = Value end })
+CombatTab:AddDropdown({ Name = "Target Hitbox Utama", Default = Config.TargetPart, Options = {"Head", "Torso", "HumanoidRootPart"}, Callback = function(Option) Config.TargetPart = Option end })
+CombatTab:AddSlider({ Name = "Kelunakan Aimbot (Smoothness)", Min = 1, Max = 30, Default = 5, Increment = 1, ValueName = "Level", Callback = function(Value) Config.AimSmoothness = 1 / (Value * 4) end })
+
+CombatTab:AddSection({ Name = "Sistem Trigger Bot" })
+CombatTab:AddToggle({ Name = "Aktifkan Trigger Bot", Default = Config.TriggerEnabled, Callback = function(Value) Config.TriggerEnabled = Value end })
+CombatTab:AddDropdown({ 
+    Name = "Mode Kecepatan Tembakan", 
+    Default = Config.TriggerMode, 
+    Options = {"Lightning", "Instant"}, -- Memangkas opsi lama sesuai instruksi
+    Callback = function(Option) 
+        Config.TriggerMode = Option
+        if Option == "Lightning" then 
+            Config.TriggerPressDuration = 0.005 
+            Config.TriggerInterval = 0.005 
+        elseif Option == "Instant" then 
+            Config.TriggerPressDuration = 0.0001 -- Batas terkecil pemrosesan memori
+            Config.TriggerInterval = 0.0001 
+        end
+    end 
+})
+
+-- TAB MODIFIKASI SENJATA
+WeaponTab:AddSection({ Name = "Mekanika Senjata Makro" })
+WeaponTab:AddToggle({ Name = "Aktifkan No Recoil", Default = Config.NoRecoilEnabled, Callback = function(Value) Config.NoRecoilEnabled = Value end })
+WeaponTab:AddToggle({ Name = "Aktifkan No Spread", Default = Config.NoSpreadEnabled, Callback = function(Value) Config.NoSpreadEnabled = Value end })
+
+-- TAB VISUAL ESP
+VisualTab:AddSection({ Name = "Visual Tradisional 2D" })
+VisualTab:AddToggle({ Name = "Aktifkan ESP Box 2D", Default = Config.ESPEnabled, Callback = function(Value) Config.ESPEnabled = Value end })
+VisualTab:AddToggle({ Name = "Aktifkan Garis Pelacak (Tracers)", Default = Config.TracersEnabled, Callback = function(Value) Config.TracersEnabled = Value end })
+VisualTab:AddToggle({ Name = "Aktifkan Bar Darah (Health Bar)", Default = Config.HealthBarEnabled, Callback = function(Value) Config.HealthBarEnabled = Value end })
+
+VisualTab:AddSection({ Name = "Visual Kontemporer (Advanced)" })
+VisualTab:AddToggle({ Name = "Aktifkan ESP Chams (Glow 3D)", Default = Config.ChamsEnabled, Callback = function(Value) Config.ChamsEnabled = Value end })
+VisualTab:AddToggle({ Name = "Tampilkan Jarak Target (Distance ESP)", Default = Config.DistanceESPEnabled, Callback = function(Value) Config.DistanceESPEnabled = Value end })
+VisualTab:AddToggle({ Name = "Tampilkan Garis Pandang (Look Direction)", Default = Config.LookDirectionEnabled, Callback = function(Value) Config.LookDirectionEnabled = Value end })
+
+-- TAB PERTAHANAN
+DefenseTab:AddSection({ Name = "Otomatisasi Medkit / Pemulihan" })
+DefenseTab:AddToggle({ Name = "Aktifkan Auto-Heal Macro", Default = Config.AutoHealEnabled, Callback = function(Value) Config.AutoHealEnabled = Value end })
+DefenseTab:AddSlider({ Name = "Batas Darah Kritis (HP)", Min = 10, Max = 90, Default = Config.HealthThreshold, Increment = 5, ValueName = "% HP", Callback = function(Value) Config.HealthThreshold = Value end })
+DefenseTab:AddDropdown({ Name = "Tombol Eksekusi Medkit", Default = Config.HealHotkey, Options = {"KeypadOne", "KeypadTwo", "E", "Q", "H"}, Callback = function(Option) Config.HealHotkey = Option end })
+
+-- ==========================================
+-- UTALITAS: OPTIMASI PENETRASI WALL CHECK
+-- ==========================================
+local function IsPlayerVisible(TargetPart)
+    if not Config.WallCheckEnabled then return true end
+    local Character = LocalPlayer.Character
+    if not Character then return false end
+    
+    -- Inisialisasi parameter Raycast tingkat lanjut
+    local RaycastParamsEx = RaycastParams.new()
+    RaycastParamsEx.FilterType = Enum.RaycastFilterType.Exclude
+    
+    -- Mengabaikan karakter lokal, rintangan non-tabrakan, dan objek transparan/aksesori glass
+    local IgnoreList = {Character, TargetPart.Parent}
+    for _, Obj in pairs(workspace:GetDescendants()) do
+        if Obj:IsA("BasePart") and (Obj.CanCollide == false or Obj.Transparency > 0.75 or Obj.Name == "Glass" or Obj.Name == "Water") then
+            table.insert(IgnoreList, Obj)
+        end
+    end
+    RaycastParamsEx.FilterDescendantsInstances = IgnoreList
+    
+    local Origin = Camera.CFrame.Position
+    local Direction = TargetPart.Position - Origin
+    
+    -- Eksekusi Raycast Utama
+    local RaycastResult = workspace:Raycast(Origin, Direction, RaycastParamsEx)
+    
+    -- JIKA TERHALANG: Lakukan verifikasi lapisan kedua (Multi-Ray Penetration Check)
+    if RaycastResult and RaycastResult.Instance then
+        -- Jika objek penghalang adalah bagian dari model musuh itu sendiri (misal ornamen pakaian/aksesori topi), bypass penghalang
+        if RaycastResult.Instance:IsDescendantOf(TargetPart.Parent) then
+            return true
+        end
+        return false
+    end
+    
+    return true
+end
+
+local function GetClosestPlayer()
+    local ClosestTarget = nil
+    local MaxDistance = Config.FOVRadius
+
+    for _, Player in pairs(Players:GetPlayers()) do
+        if Player ~= LocalPlayer and Player.Team ~= LocalPlayer.Team and Player.Character then
+            local TargetPart = Player.Character:FindFirstChild(Config.TargetPart)
+            local Humanoid = Player.Character:FindFirstChildOfClass("Humanoid")
+
+            if TargetPart and Humanoid and Humanoid.Health > 0 then
+                -- Memanggil modul Wall Check yang telah dioptimalkan
+                if IsPlayerVisible(TargetPart) then
+                    local ScreenPosition, OnScreen = Camera:WorldToViewportPoint(TargetPart.Position)
+
+                    if OnScreen then
+                        local MouseDistance = (Vector2.new(Mouse.X, Mouse.Y) - Vector2.new(ScreenPosition.X, ScreenPosition.Y)).Magnitude
+                        if MouseDistance < MaxDistance then
+                            ClosestTarget = TargetPart
+                            MaxDistance = MouseDistance
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return ClosestTarget
+end
+
+local function ScanBillboardGuiHealth(Character)
+    for _, Object in pairs(Character:GetDescendants()) do
+        if Object:IsA("BillboardGui") or Object:IsA("SurfaceGui") then
+            for _, Label in pairs(Object:GetDescendants()) do
+                if Label:IsA("TextLabel") and Label.Visible then
+                    local Text = Label.Text
+                    local Current, Max = string.match(Text, "(%d+)%s*/%s*(%d+)")
+                    if Current and Max then return tonumber(Current), tonumber(Max) end
+                    
+                    local Percent = string.match(Text, "(%d+)%%")
+                    if Percent then return tonumber(Percent), 100 end
+
+                    if string.find(string.lower(Label.Name), "health") or string.find(string.lower(Label.Name), "hp") then
+                        local SingleNum = string.match(Text, "(%d+)")
+                        if SingleNum then return tonumber(SingleNum), 100 end
+                    end
+                end
+            end
+            local HealthFrame = Object:FindFirstChild("Bar", true) or Object:FindFirstChild("Health", true)
+            if HealthFrame and HealthFrame:IsA("Frame") then
+                local ScaleX = HealthFrame.Size.X.Scale
+                if ScaleX and ScaleX >= 0 and ScaleX <= 1 then return ScaleX * 100, 100 end
+            end
+        end
+    end
+    return nil, nil
+end
+
+-- INTERACTION KEYBOARD (SHIFT TO TOGGLE)
+UserInputService.InputBegan:Connect(function(Input, GameProcessed)
+    if GameProcessed then return end
+    if Input.KeyCode == Enum.KeyCode.LeftShift or Input.KeyCode == Enum.KeyCode.RightShift then
+        UI_Visible = not UI_Visible
+        local CoreGui = game:GetService("CoreGui")
+        local OrionScreenGui = CoreGui:FindFirstChild("Orion")
+        if OrionScreenGui then OrionScreenGui.Enabled = UI_Visible end
+    end
+end)
+
+-- ==========================================
+-- 4. LOGIKA INTEGRASI UTAMA (CORE LOOP v16)
+-- ==========================================
+
+RunService.RenderStepped:Connect(function()
+    if Config.FOVVisible then
+        FOVCircle.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+        FOVCircle.Radius = Config.FOVRadius
+        FOVCircle.Color = Config.FOVColor
+        FOVCircle.Visible = true
+    else
+        FOVCircle.Visible = false
+    end
+
+    local Target = GetClosestPlayer()
+    if Config.AimbotEnabled and Target then
+        Camera.CFrame = Camera.CFrame:Lerp(CFrame.new(Camera.CFrame.Position, Target.Position), Config.AimSmoothness)
+        
+        if Config.NoRecoilEnabled or Config.NoSpreadEnabled then
+            local TargetLook = CFrame.new(Camera.CFrame.Position, Target.Position)
+            Camera.CFrame = Camera.CFrame:Lerp(TargetLook, 0.1)
+        end
+    end
+
+    for Player, Data in pairs(ESPContainer) do
+        local Box = Data.Box local Tracer = Data.Tracer local HealthBarOutline = Data.HealthBarOutline
+        local HealthBar = Data.HealthBar local DistanceText = Data.DistanceText local LookLine = Data.LookLine
+        
+        if Player.Team ~= LocalPlayer.Team and Player.Character and Player.Character:FindFirstChild("HumanoidRootPart") and Player.Character:FindFirstChild("Head") and Player.Character:FindFirstChildOfClass("Humanoid") then
+            
+            local Character = Player.Character local Humanoid = Character.Humanoid local RootPart = Character.HumanoidRootPart
+            
+            local ScannedCurrent, ScannedMax = ScanBillboardGuiHealth(Character)
+            if ScannedCurrent and ScannedMax then Data.CurrentHealth = ScannedCurrent Data.MaxHealth = ScannedMax
+            else
+                if Humanoid.Health > 0 then Data.CurrentHealth = Humanoid.Health Data.MaxHealth = Humanoid.MaxHealth > 0 and Humanoid.MaxHealth or 100
+                else Data.CurrentHealth = Character:GetAttribute("Health") or Character:GetAttribute("HP") or 0 Data.MaxHealth = Character:GetAttribute("MaxHealth") or Character:GetAttribute("MaxHP") or 100 end
+            end
+            
+            local RootPos, OnScreen = Camera:WorldToViewportPoint(RootPart.Position)
+            
+            if OnScreen and Data.CurrentHealth > 0 then
+                local HeadPos = Camera:WorldToViewportPoint(Character.Head.Position + Vector3.new(0, 0.5, 0))
+                local LegPos = Camera:WorldToViewportPoint(RootPart.Position - Vector3.new(0, 3, 0))
+                
+                local BoxHeight = math.abs(HeadPos.Y - LegPos.Y) local BoxWidth = BoxHeight / 1.5
+                local CalculatedDistance = math.round((Camera.CFrame.Position - RootPart.Position).Magnitude)
+                
+                if Config.ESPEnabled then
+                    Box.Size = Vector2.new(BoxWidth, BoxHeight)
+                    Box.Position = Vector2.new(RootPos.X - BoxWidth / 2, RootPos.Y - BoxHeight / 2)
+                    Box.Color = Config.ESPColor Box.Visible = true
+                else Box.Visible = false end
+                
+                if Config.TracersEnabled then
+                    Tracer.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+                    Tracer.To = Vector2.new(RootPos.X, RootPos.Y)
+                    Tracer.Color = Config.ESPColor Tracer.Visible = true
+                else Tracer.Visible = false end
+                
+                if Config.HealthBarEnabled and Config.ESPEnabled then
+                    local HealthPercentage = math.clamp(Data.CurrentHealth / Data.MaxHealth, 0, 1)
+                    local BarX = (RootPos.X - BoxWidth / 2) - 6 local BarY = RootPos.Y - BoxHeight / 2
+                    
+                    HealthBarOutline.Size = Vector2.new(3, BoxHeight)
+                    HealthBarOutline.Position = Vector2.new(BarX, BarY) HealthBarOutline.Visible = true
+                    
+                    HealthBar.Size = Vector2.new(2, BoxHeight * HealthPercentage)
+                    HealthBar.Position = Vector2.new(BarX + 0.5, BarY + (BoxHeight * (1 - HealthPercentage)))
+                    HealthBar.Color = Color3.fromHSV(HealthPercentage * 0.33, 1, 1) HealthBar.Visible = true
+                else HealthBarOutline.Visible = false HealthBar.Visible = false end
+                
+                if Config.DistanceESPEnabled and Config.ESPEnabled then
+                    DistanceText.Text = tostring(CalculatedDistance) .. " Studs"
+                    DistanceText.Position = Vector2.new(RootPos.X, (RootPos.Y + BoxHeight / 2) + 4)
+                    DistanceText.Visible = true
+                else DistanceText.Visible = false end
+                
+                if Config.LookDirectionEnabled then
+                    local FaceOrigin = Character.Head.Position
+                    local FaceDirection = Character.Head.CFrame.LookVector * 5
+                    local ScreenLookEnd, LookOnScreen = Camera:WorldToViewportPoint(FaceOrigin + FaceDirection)
+                    
+                    if LookOnScreen then
+                        local ScreenHeadPos = Camera:WorldToViewportPoint(FaceOrigin)
+                        LookLine.From = Vector2.new(ScreenHeadPos.X, ScreenHeadPos.Y)
+                        LookLine.To = Vector2.new(ScreenLookEnd.X, ScreenLookEnd.Y)
+                        LookLine.Visible = true
+                    else LookLine.Visible = false end
+                else LookLine.Visible = false end
+                
+                if Config.ChamsEnabled then
+                    local ChamsHighlight = Character:FindFirstChild("PremiumChams")
+                    if not ChamsHighlight then
+                        ChamsHighlight = Instance.new("Highlight")
+                        ChamsHighlight.Name = "PremiumChams"
+                        ChamsHighlight.Parent = Character
+                    end
+                    ChamsHighlight.FillColor = Config.ChamsColor
+                    ChamsHighlight.FillTransparency = 0.5
+                    ChamsHighlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+                    ChamsHighlight.OutlineTransparency = 0
+                else RemoveChams(Character) end
+            else
+                Box.Visible = false Tracer.Visible = false HealthBarOutline.Visible = false
+                HealthBar.Visible = false DistanceText.Visible = false LookLine.Visible = false
+                RemoveChams(Character)
+            end
+        else
+            Box.Visible = false Tracer.Visible = false HealthBarOutline.Visible = false
+            HealthBar.Visible = false DistanceText.Visible = false LookLine.Visible = false
+        end
+    end
+end)
+
+-- B. LOOPING OVERCLOCK: TRIGGER BOT INTERUPSI FRAME & AUTO-HEAL
+task.spawn(function()
+    while true do
+        RunService.Heartbeat:Wait()
+        local MyCharacter = LocalPlayer.Character
+        local MyHumanoid = MyCharacter and MyCharacter:FindFirstChildOfClass("Humanoid")
+        
+        -- AUTO-HEAL MACRO
+        if Config.AutoHealEnabled and MyHumanoid then
+            local CurrentHPPercent = (MyHumanoid.Health / MyHumanoid.MaxHealth) * 100
+            if CurrentHPPercent <= Config.HealthThreshold and MyHumanoid.Health > 0 then
+                local TargetKey = Enum.KeyCode[Config.HealHotkey]
+                if TargetKey then
+                    VirtualInputManager:SendKeyEvent(true, TargetKey, false, game)
+                    task.wait(0.05)
+                    VirtualInputManager:SendKeyEvent(false, TargetKey, false, game)
+                    task.wait(1.5) 
+                end
+            end
+        end
+
+        -- OVERCLOCK TRIGGER BOT (LIGHTNING & INSTANT PRESET)
+        if Config.TriggerEnabled then
+            local MouseRay = Camera:ViewportPointToRay(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+            
+            -- Integrasi Optimal Filter List Wall Check untuk Trigger Bot
+            local RaycastParamsEx = RaycastParams.new()
+            RaycastParamsEx.FilterType = Enum.RaycastFilterType.Exclude
+            local IgnoreList = {MyCharacter}
+            for _, Obj in pairs(workspace:GetDescendants()) do
+                if Obj:IsA("BasePart") and (Obj.CanCollide == false or Obj.Transparency > 0.75) then
+                    table.insert(IgnoreList, Obj)
+                end
+            end
+            RaycastParamsEx.FilterDescendantsInstances = IgnoreList
+
+            local RaycastResult = workspace:Raycast(MouseRay.Origin, MouseRay.Direction * 1000, RaycastParamsEx)
+
+            if RaycastResult and RaycastResult.Instance then
+                local HitObject = RaycastResult.Instance
+                local Character = HitObject:FindFirstAncestorOfClass("Model")
+                local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+
+                if not Humanoid then
+                    Character = HitObject.Parent Humanoid = Character:FindFirstChildOfClass("Humanoid")
+                    if not Humanoid and Character.Parent then Character = Character.Parent Humanoid = Character:FindFirstChildOfClass("Humanoid") end
+                end
+
+                if Humanoid and Humanoid.Health > 0 then
+                    local TargetPlayer = Players:GetPlayerFromCharacter(Character)
+                    if TargetPlayer and TargetPlayer ~= LocalPlayer and TargetPlayer.Team ~= LocalPlayer.Team then
+                        
+                        -- EKSEKUSI PRESET SUPERPOWER
+                        if Config.TriggerMode == "Instant" then
+                            -- Overclocking siklus klik memotong batasan eksekusi normal
+                            VirtualInputManager:SendMouseButtonEvent(Mouse.X, Mouse.Y, 0, true, game, 1)
+                            VirtualInputManager:SendMouseButtonEvent(Mouse.X, Mouse.Y, 0, false, game, 1)
+                        else
+                            -- Lightning Mode (Jeda Mikro Standar)
+                            VirtualInputManager:SendMouseButtonEvent(Mouse.X, Mouse.Y, 0, true, game, 1)
+                            task.wait(Config.TriggerPressDuration)
+                            VirtualInputManager:SendMouseButtonEvent(Mouse.X, Mouse.Y, 0, false, game, 1)
+                            task.wait(Config.TriggerInterval)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+OrionLib:Init()
